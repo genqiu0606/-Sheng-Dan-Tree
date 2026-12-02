@@ -78,6 +78,81 @@
     };
   })();
 
+  /* ---------- 公开站默认照片 + 祝福对象（只在第一次打开时种一次） ----------
+     照片存在站里的 photos/ 文件夹：第一次打开时，把 8 张照片存进浏览器相册
+     （IndexedDB），把自带的 8 张默认图藏起来，祝福对象默认写“张妍”，然后刷新一次
+     让应用读到。相册里已经有照片（比如你自己 Mac 上那 8 张）就不重复种，名字
+     已经填过也不改，所以不会越种越多，也不会动你本地的东西。 */
+  (function () {
+    if (window.__ctSeeded) return;
+    window.__ctSeeded = true;
+    var PHOTO_FILES = ["photos/photo-1.jpg", "photos/photo-2.jpg", "photos/photo-3.jpg", "photos/photo-4.jpg", "photos/photo-5.jpg", "photos/photo-6.jpg", "photos/photo-7.jpg", "photos/photo-8.jpg"];
+    var SEED_IDS = ["seed-1", "seed-2", "seed-3", "seed-4", "seed-5", "seed-6", "seed-7", "seed-8"];
+    var DEFAULT_IDS = ["default-1", "default-2", "default-3", "default-4", "default-5", "default-6", "default-7", "default-8"];
+    function lsGet(k) { try { var v = localStorage.getItem(k); return v == null ? null : JSON.parse(v); } catch (e) { return null; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+    function idbOpen() {
+      return new Promise(function (res, rej) {
+        var r = indexedDB.open("christmas-tree", 1);
+        r.onupgradeneeded = function () { if (!r.result.objectStoreNames.contains("gallery")) r.result.createObjectStore("gallery", { keyPath: "id" }); };
+        r.onerror = function () { rej(r.error); };
+        r.onsuccess = function () { res(r.result); };
+      });
+    }
+    function idbGetAll(db) {
+      return new Promise(function (res, rej) {
+        var q = db.transaction("gallery", "readonly").objectStore("gallery").getAll();
+        q.onsuccess = function () { res(q.result || []); };
+        q.onerror = function () { rej(q.error); };
+      });
+    }
+    function idbPut(db, rec) {
+      return new Promise(function (res, rej) {
+        var q = db.transaction("gallery", "readwrite").objectStore("gallery").put(rec);
+        q.onsuccess = function () { res(); };
+        q.onerror = function () { rej(q.error); };
+      });
+    }
+    async function seed() {
+      var changed = false;
+      // 祝福对象默认写张妍（只在没填过名字时写一次）
+      var name = lsGet("aurora-noel:name");
+      if (!name) { lsSet("aurora-noel:name", "张妍"); changed = true; }
+      // 藏起自带的 8 张默认图（只补还没藏的）
+      var removed = lsGet("ct_removed_defaults");
+      if (!Array.isArray(removed)) removed = [];
+      var missing = DEFAULT_IDS.filter(function (id) { return removed.indexOf(id) === -1; });
+      if (missing.length) { lsSet("ct_removed_defaults", removed.concat(missing)); changed = true; }
+      // 相册是空的才种照片（你自己 Mac 上已经有 8 张就不会重复）
+      try {
+        var db = await idbOpen();
+        var all = await idbGetAll(db);
+        if (all.length === 0) {
+          for (var i = 0; i < PHOTO_FILES.length; i++) {
+            try {
+              var resp = await fetch(PHOTO_FILES[i]);
+              if (!resp.ok) continue;
+              var blob = await resp.blob();
+              await idbPut(db, { id: SEED_IDS[i], name: "photo-" + (i + 1) + ".jpg", blob: blob });
+              changed = true;
+            } catch (e) { /* 某张读不到就跳过 */ }
+          }
+        }
+        db.close();
+      } catch (e) { /* 浏览器不支持 IndexedDB 就跳过 */ }
+      // 改过东西就刷新一次，让应用读到新相册和新名字（只刷一次）
+      if (changed) {
+        try {
+          if (!sessionStorage.getItem("ct_seed_reloaded")) {
+            sessionStorage.setItem("ct_seed_reloaded", "1");
+            location.reload();
+          }
+        } catch (e) {}
+      }
+    }
+    setTimeout(seed, 600);
+  })();
+
   /* ---------- 小音效（WebAudio，无需音频文件） ---------- */
   var actx = null;
   function beep(freq, dur) {
