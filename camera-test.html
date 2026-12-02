@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>摄像头自检</title>
+<style>
+  body{margin:0;background:#06111c;color:#e6f0f5;font:15px/1.7 system-ui,-apple-system,"Microsoft YaHei";padding:32px}
+  h1{font-size:20px;color:#ffd98a;margin:0 0 6px}
+  p.sub{color:#8fa9b8;margin:0 0 22px;font-size:13px}
+  pre{background:#0c1b28;border:1px solid #1d3345;border-radius:12px;padding:16px;white-space:pre-wrap;font-size:13px;color:#bfe0ee}
+  button{margin-top:16px;background:#ffd98a;color:#06111c;border:0;padding:10px 18px;border-radius:10px;font-size:14px;cursor:pointer}
+</style>
+</head>
+<body>
+<h1>摄像头自检</h1>
+<p class="sub">页面会自动逐个尝试每个摄像头，并显示结果。允许摄像头权限后，结果会自动回传，无需手动抄写。</p>
+<pre id="out">检测中…</pre>
+<button onclick="location.reload()">重新检测</button>
+<script>
+(async function () {
+  var out = document.getElementById('out');
+  var log = [], results = [];
+  function render() { out.textContent = JSON.stringify({ log: log, results: results }, null, 2); }
+
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      log.push('这台浏览器不支持 getUserMedia');
+      render(); return;
+    }
+    log.push('协议: ' + location.protocol + '  安全上下文: ' + window.isSecureContext);
+
+    var devs = await navigator.mediaDevices.enumerateDevices();
+    var cams = devs.filter(function (d) { return d.kind === 'videoinput'; });
+    log.push('检测到摄像头数量: ' + cams.length);
+    cams.forEach(function (c, i) {
+      log.push('  #' + (i + 1) + ' 标签="' + (c.label || '(授权后才显示)') + '" id=' + c.deviceId.slice(0, 10));
+    });
+
+    if (cams.length === 0 || !cams.some(function (c) { return c.label; })) {
+      log.push('先申请一次默认摄像头（会弹权限框）…');
+      try {
+        var s0 = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        var t0 = s0.getVideoTracks()[0];
+        results.push({ step: 'default', ok: true, label: t0.label, settings: t0.getSettings() });
+        s0.getTracks().forEach(function (t) { t.stop(); });
+      } catch (e) {
+        results.push({ step: 'default', ok: false, err: e.name, msg: e.message });
+        log.push('默认摄像头申请失败: ' + e.name);
+      }
+      devs = await navigator.mediaDevices.enumerateDevices();
+      cams = devs.filter(function (d) { return d.kind === 'videoinput'; });
+      log.push('授权后再枚举数量: ' + cams.length);
+      cams.forEach(function (c, i) {
+        log.push('  #' + (i + 1) + ' 标签="' + (c.label || '(空)') + '"');
+      });
+    }
+
+    for (var i = 0; i < cams.length; i++) {
+      var c = cams[i];
+      try {
+        var s = await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: c.deviceId }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        var track = s.getVideoTracks()[0];
+        var st = track.getSettings();
+        results.push({ index: i + 1, label: c.label, ok: true, width: st.width, height: st.height });
+        s.getTracks().forEach(function (t) { t.stop(); });
+      } catch (e) {
+        results.push({ index: i + 1, label: c.label, ok: false, err: e.name, msg: e.message });
+      }
+      render();
+      await new Promise(function (r) { setTimeout(r, 500); });
+    }
+
+    render();
+    try {
+      await fetch('/__camera-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ log: log, results: results, ua: navigator.userAgent, at: Date.now() })
+      });
+      log.push('结果已回传');
+    } catch (e) {
+      log.push('回传失败: ' + e.message);
+    }
+    render();
+  } catch (e) {
+    log.push('整体失败: ' + (e && e.name) + ' ' + (e && e.message));
+    render();
+  }
+})();
+</script>
+</body>
+</html>
